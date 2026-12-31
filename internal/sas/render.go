@@ -13,7 +13,7 @@ header h1{font-size:18px;margin:0}
 header nav a{color:#cfe0ff;margin-right:16px;text-decoration:none;font-size:14px}
 header nav a:hover{color:#fff}
 main{padding:12px 24px}
-.section{background:#fff;border:1px solid #d7dde8;border-radius:4px;margin:16px auto;padding:12px 18px;max-width:1100px}
+.section{background:#fff;border:1px solid #d7dde8;border-radius:4px;margin:16px auto;padding:12px 18px;max-width:1100px;overflow-x:auto}
 .titles{text-align:center;margin:4px 0 8px}
 .titles .t1{font-size:16px;font-weight:bold}
 .titles .tn{font-size:14px;font-weight:bold}
