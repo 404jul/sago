@@ -25,16 +25,16 @@ type dsInfile struct {
 	firstobs int
 	obs      int
 	endSlot  int // END= variable slot or -1
+	colSlot  int // COLUMN= variable slot or -1
 	// runtime
-	cur     int // index of the line being read (-1 = none yet)
-	col     int // column within the current line
-	atEOF   bool
+	cur     int  // index of the line being read (-1 = none yet)
+	col     int  // column within the current line
 	spent   bool // current record fully consumed: next INPUT starts a new one
 	holdAll bool // trailing @@: record persists across iterations
 }
 
 func dsNewInfile(st *dsStep, s *Stmt) (*dsInfile, error) {
-	f := &dsInfile{st: st, dlm: " ", firstobs: 1, obs: -1, cur: -1, endSlot: -1}
+	f := &dsInfile{st: st, firstobs: 1, obs: -1, cur: -1, endSlot: -1, colSlot: -1}
 	c := NewCursor(s.Args())
 	if !c.AtEnd() {
 		t := c.Next()
@@ -50,73 +50,94 @@ func dsNewInfile(st *dsStep, s *Stmt) (*dsInfile, error) {
 			f.display = "DATALINES"
 		case t.Kind == TIdent:
 			// fileref
-			if p, ok := st.s.Filerefs[t.Upper()]; ok {
-				pp, err := st.s.ResolvePath(p)
-				if err != nil {
-					return nil, dsErrf(s.Line, "%v", err)
-				}
-				f.path = pp
-				f.display = t.Text
-			} else {
-				f.display = t.Text
+			p, ok := st.s.Filerefs[t.Upper()]
+			if !ok {
+				return nil, dsErrf(s.Line, "No logical assign for filename %s.", t.Upper())
 			}
+			if c.Peek().IsOp("(") {
+				return nil, dsErrf(s.Line, "INFILE %s(member) is not supported by sago.", t.Upper())
+			}
+			pp, err := st.s.ResolvePath(p)
+			if err != nil {
+				return nil, dsErrf(s.Line, "%v", err)
+			}
+			f.path = pp
+			f.display = t.Text
 		}
 	}
 	o := ParseOpts(c.Rest())
-	if op, ok := o.Get("DLM", "DELIMITER"); ok {
-		v := op.Str()
-		if len(v) == 1 {
-			f.dlm = v
-		} else if u := strings.ToUpper(v); u == "TAB" {
-			f.dlm = "\t"
-		} else if u == "COMMA" {
+	for _, op := range o.List {
+		var err error
+		switch op.Key {
+		case "DLM", "DELIMITER":
+			f.dlm = dsDelimiters(op.Str())
+		case "DSD":
+			f.dsd = true
+		case "MISSOVER":
+			f.missover = true
+		case "TRUNCOVER":
+			f.truncov = true
+		case "STOPOVER":
+			f.stopover = true
+		case "FIRSTOBS":
+			f.firstobs = int(o.Num("FIRSTOBS", 1))
+		case "OBS":
+			f.obs = int(o.Num("OBS", -1))
+		case "END":
+			f.endSlot, err = st.infileVarSlot(op, s.Line)
+		case "COLUMN", "COL":
+			f.colSlot, err = st.infileVarSlot(op, s.Line)
+		case "ENCODING":
+			switch strings.ToUpper(op.Str()) {
+			case "UTF-8", "UTF8", "US-ASCII", "ASCII", "ANY":
+			default:
+				err = dsErrf(s.Line, "INFILE ENCODING=%s is not supported by sago; convert the file to UTF-8.", op.Str())
+			}
+		case "FLOWOVER", "LRECL", "PAD", "IGNOREDOSEOF":
+			// default behavior, or no effect: records have no length limit
+		default:
+			err = dsErrf(s.Line, "The INFILE option %s is not supported by sago.", op.Key)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if f.dlm == "" {
+		f.dlm = " "
+		if f.dsd {
 			f.dlm = ","
-		} else if u == "SPACE" {
-			f.dlm = " "
-		} else if u == "SEMICOLON" {
-			f.dlm = ";"
-		} else if len(v) >= 3 && strings.HasSuffix(u, "'X") && strings.HasPrefix(v, "'") {
-			// hex literal '09'x already tokenized as string '09' + ident x? handled below
-			f.dlm = hexStr(v)
 		}
-	}
-	// hex delimiter written as '09'x lexes to a string token; TokText joins pieces
-	if op, ok := o.Get("DLM", "DELIMITER"); ok {
-		s := TokText(op.Val)
-		if h := hexStr(s); h != "" {
-			f.dlm = h
-		}
-	}
-	f.dsd = o.Has("DSD")
-	f.missover = o.Has("MISSOVER")
-	f.truncov = o.Has("TRUNCOVER")
-	f.stopover = o.Has("STOPOVER")
-	f.firstobs = int(o.Num("FIRSTOBS", 1))
-	f.obs = int(o.Num("OBS", -1))
-	if op, ok := o.Get("END"); ok && op.Eq && len(op.Val) == 1 && op.Val[0].Kind == TIdent {
-		v := st.variable(op.Val[0].Text)
-		st.numeric(v, s.Line)
-		v.retain = true
-		f.endSlot = v.slot
 	}
 	return f, nil
 }
 
-func hexStr(s string) string {
-	s = strings.ToUpper(strings.TrimSpace(s))
-	if strings.HasSuffix(s, "'X") && strings.HasPrefix(s, "'") {
-		h := strings.TrimSuffix(strings.TrimPrefix(s, "'"), "'X")
-		var out []byte
-		for i := 0; i+1 < len(h); i += 2 {
-			b, err := strconv.ParseUint(h[i:i+2], 16, 8)
-			if err != nil {
-				return ""
-			}
-			out = append(out, byte(b))
-		}
-		return string(out)
+// dsDelimiters returns the delimiter characters of a DLM= value.
+func dsDelimiters(v string) string {
+	switch strings.ToUpper(v) {
+	case "TAB":
+		return "\t"
+	case "COMMA":
+		return ","
+	case "SPACE":
+		return " "
+	case "SEMICOLON":
+		return ";"
 	}
-	return ""
+	return v
+}
+
+// infileVarSlot declares the numeric variable named by an INFILE option such
+// as END=eof; it is never written to output data sets.
+func (st *dsStep) infileVarSlot(op Opt, line int) (int, error) {
+	if !op.Eq || len(op.Val) != 1 || op.Val[0].Kind != TIdent {
+		return -1, dsErrf(line, "The INFILE option %s= requires a variable name.", op.Key)
+	}
+	v := st.variable(op.Val[0].Text)
+	if err := st.numeric(v, line); err != nil {
+		return -1, err
+	}
+	v.retain, v.assigned, v.noOut = true, true, true
+	return v.slot, nil
 }
 
 // load reads the physical lines (deferred to openSources).
@@ -129,6 +150,7 @@ func (f *dsInfile) load(st *dsStep) error {
 			return dsErrf(st.line, "%v", err)
 		}
 		s := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		s = strings.TrimPrefix(s, "\ufeff")
 		s = strings.TrimSuffix(s, "\n")
 		if s == "" {
 			f.lines = nil
@@ -153,6 +175,11 @@ func (f *dsInfile) load(st *dsStep) error {
 		}
 		f.lines = f.lines[lo:hi]
 	}
+	if v := st.infileVar; v != nil {
+		for _, l := range f.lines {
+			v.Len = max(v.Len, len(l))
+		}
+	}
 	f.cur = -1
 	f.col = 0
 	return nil
@@ -171,7 +198,6 @@ func (f *dsInfile) iterStart() {
 // nextLine advances to the next physical line; false at EOF.
 func (f *dsInfile) nextLine() bool {
 	if f.cur+1 >= len(f.lines) {
-		f.atEOF = true
 		return false
 	}
 	f.cur++
@@ -179,24 +205,13 @@ func (f *dsInfile) nextLine() bool {
 	return true
 }
 
-// readToken returns the next delimited token (""+"false" at end of record).
+// readToken returns the next delimited token (""+"false" at end of file).
 func (f *dsInfile) readToken() (string, bool) {
-	if f.spent {
-		f.spent = false
-		if !f.nextLine() {
-			return "", false
-		}
-	}
 	for {
-		if f.cur < 0 || f.cur >= len(f.lines) {
-			if !f.nextLine() {
-				return "", false
-			}
-		}
 		line := f.lines[f.cur]
 		if f.col >= len(line) {
 			// record exhausted
-			if f.dsd {
+			if f.dsd || f.missover || f.truncov {
 				// consecutive delimiters: missing value signalled by caller
 				return "\x00missing", true
 			}
@@ -227,22 +242,22 @@ func (f *dsInfile) readToken() (string, bool) {
 				}
 				// consume following delimiter
 				f.col += i
-				if f.col < len(line) && strings.HasPrefix(line[f.col:], f.dlm) {
-					f.col += len(f.dlm)
+				if f.col < len(line) && strings.IndexByte(f.dlm, line[f.col]) >= 0 {
+					f.col++
 				} else {
 					f.col = len(line)
 				}
 				return b.String(), true
 			}
 		}
-		idx := strings.Index(rest, f.dlm)
+		idx := strings.IndexAny(rest, f.dlm)
 		var tok string
 		if idx < 0 {
 			tok = rest
 			f.col = len(line)
 		} else {
 			tok = rest[:idx]
-			f.col += idx + len(f.dlm)
+			f.col += idx + 1
 		}
 		if !f.dsd {
 			// collapse repeated delimiters and skip leading ones
@@ -306,8 +321,9 @@ type dsInItem struct {
 	name    string
 	char    bool
 	length  int
-	inform  string
-	colSpec int // absolute column for column input
+	inform  *FormatSpec
+	colSpec int // first column of column input, or pointer movement
+	width   int // columns read by column and formatted input; 0 = list input
 	v       *dsVar
 	expr    *dsExpr // for @expr
 }
@@ -335,9 +351,13 @@ func (p *dsParser) parseInput(s *Stmt) (dsNode, error) {
 				c.Next()
 				n.items = append(n.items, dsInItem{kind: '#'})
 			}
+		case t.IsOp("@@") && c.AtEnd():
+			n.items = append(n.items, dsInItem{kind: 'H'})
 		case t.IsOp("@"):
 			nt := c.Peek()
-			if nt.Kind == TNumber {
+			if c.AtEnd() {
+				n.items = append(n.items, dsInItem{kind: 'h'})
+			} else if nt.Kind == TNumber {
 				c.Next()
 				v, _ := strconv.Atoi(nt.Text)
 				n.items = append(n.items, dsInItem{kind: '@', colSpec: v})
@@ -356,46 +376,53 @@ func (p *dsParser) parseInput(s *Stmt) (dsNode, error) {
 		case t.Kind == TIdent:
 			item := dsInItem{kind: 'v', name: t.Text}
 			// modifiers
+			colon := false // ':' applies the informat to a delimited token
+		modifiers:
 			for !c.AtEnd() {
 				t2 := c.Peek()
-				if t2.IsOp("$") {
+				switch {
+				case t2.IsOp("$"):
 					item.char = true
-					c.Next()
-					continue
-				}
-				if t2.Kind == TNumber {
-					// column or column range or informat width: n, n-m, n.
-					col := int(t2.Num)
-					c.Next()
-					if c.Peek().IsOp("-") && c.PeekN(1).Kind == TNumber {
-						c.P += 2 // column range start-end: store start
+				case t2.IsOp(":"):
+					colon = true
+				case (t2.Kind == TNumber || t2.Kind == TIdent) && strings.Contains(t2.Text, "."):
+					// informat: 5. 8.2 date9. $10. $char10.
+					text := t2.Text
+					if item.char {
+						text = "$" + text
 					}
-					item.colSpec = col
-					continue
-				}
-				if t2.Kind == TIdent && strings.Contains(t2.Text, ".") {
-					f := ParseFormat(t2.Text)
-					if f != nil {
-						item.inform = t2.Text
-						if f.Char {
-							item.char = true
-							if f.HasW && item.length == 0 {
-								item.length = f.W
-							}
+					fm := ParseFormat(text)
+					if fm == nil {
+						return nil, dsErrf(s.Line, "The informat %s is not valid.", text)
+					}
+					item.inform = fm
+					item.char = fm.Char
+					if fm.HasW && item.colSpec == 0 {
+						item.length = fm.W
+						if !colon {
+							item.width = fm.W
 						}
-						c.Next()
-						continue
 					}
-					break
+				case t2.Kind == TNumber:
+					// column input: n or n-m
+					first, last := int(t2.Num), int(t2.Num)
+					if c.PeekN(1).IsOp("-") && c.PeekN(2).Kind == TNumber {
+						last = int(c.PeekN(2).Num)
+						c.P += 2
+					}
+					if first < 1 || last < first {
+						return nil, dsErrf(s.Line, "The column range %d-%d for %s is not valid.", first, last, item.name)
+					}
+					item.colSpec, item.width = first, last-first+1
+					item.length = item.width
+				default:
+					break modifiers
 				}
-				break
+				c.Next()
 			}
 			v := st.variable(item.name)
 			if err := st.define(v, item.char, item.length, s.Line); err != nil {
 				return nil, err
-			}
-			if !v.Char && !item.char && item.inform == "" {
-				// numeric list input
 			}
 			v.assigned = true
 			item.v = v
@@ -404,21 +431,9 @@ func (p *dsParser) parseInput(s *Stmt) (dsNode, error) {
 			// (list) (informat) grouping — not supported in detail
 		}
 	}
-	if len(n.items) > 0 {
-		last := n.items[len(n.items)-1]
-		if last.kind == 'v' {
-			// check trailing @ / @@ in raw text
-			text := strings.ToUpper(s.Text)
-			if strings.HasSuffix(text, " @@") || strings.HasSuffix(text, "@@") {
-				n.items = append(n.items, dsInItem{kind: 'H'})
-			} else if strings.HasSuffix(text, " @") || strings.HasSuffix(text, "@") {
-				n.items = append(n.items, dsInItem{kind: 'h'})
-			}
-		}
-	}
 	if st.curInfile == nil {
 		// implicit DATALINES infile
-		f := &dsInfile{st: st, display: "DATALINES", dlm: " ", firstobs: 1, obs: -1, cur: -1, endSlot: -1}
+		f := &dsInfile{st: st, display: "DATALINES", dlm: " ", firstobs: 1, obs: -1, cur: -1, endSlot: -1, colSlot: -1}
 		st.infiles = append(st.infiles, f)
 		st.curInfile = f
 	}
@@ -431,17 +446,22 @@ func (n *dsInputNode) exec(st *dsStep) dsCtl {
 	if f == nil {
 		return dsEOF
 	}
-	readColumn := func(col int) (string, bool) {
-		if f.cur < 0 || f.cur >= len(f.lines) {
-			if !f.nextLine() {
-				return "", false
-			}
+	cur, col := f.cur, f.col
+	// Start a new record unless the current one is held; a record held by @@
+	// and read to its end is finished too.
+	if f.spent || (f.holdAll && f.col >= len(f.lines[f.cur])) {
+		if !f.nextLine() {
+			st.readIter = true
+			return dsEOF
 		}
+		f.spent = false
+	}
+	// readFixed reads w columns from offset from and leaves the pointer after
+	// them. A short record gives what is there (TRUNCOVER semantics).
+	readFixed := func(from, w int) string {
 		line := f.lines[f.cur]
-		if col-1 >= len(line) {
-			return "", true // past end: missing (TRUNCOVER semantics)
-		}
-		return line[col-1:], true
+		f.col = from + w
+		return line[min(from, len(line)):min(from+w, len(line))]
 	}
 	fail := func() dsCtl {
 		if f.stopover {
@@ -464,12 +484,9 @@ func (n *dsInputNode) exec(st *dsStep) dsCtl {
 			}
 		case '@':
 			if it.expr != nil {
-				f.col = int(it.expr.eval(st).AsNum()) - 1
+				f.col = max(int(it.expr.eval(st).AsNum())-1, 0)
 			} else {
-				f.col = it.colSpec - 1
-			}
-			if f.cur < 0 && len(f.lines) > 0 {
-				f.cur = 0
+				f.col = max(it.colSpec-1, 0)
 			}
 		case '+':
 			f.col += it.colSpec
@@ -479,7 +496,7 @@ func (n *dsInputNode) exec(st *dsStep) dsCtl {
 			f.holdAll = true
 		case 'v':
 			var raw string
-			var ok bool
+			ok := true
 			sc := f.col + 1
 			invalid := func() {
 				ec := sc + len(strings.TrimRight(raw, " ")) - 1
@@ -489,9 +506,13 @@ func (n *dsInputNode) exec(st *dsStep) dsCtl {
 				}
 				st.invalidInputData(it.v, lineNo, sc, ec)
 			}
-			if it.colSpec > 0 {
-				raw, ok = readColumn(it.colSpec)
-			} else {
+			switch {
+			case it.colSpec > 0:
+				sc = it.colSpec
+				raw = readFixed(it.colSpec-1, it.width)
+			case it.width > 0:
+				raw = readFixed(f.col, it.width)
+			default:
 				raw, ok = f.readToken()
 			}
 			if !ok {
@@ -509,9 +530,9 @@ func (n *dsInputNode) exec(st *dsStep) dsCtl {
 				st.pdv[it.v.slot] = it.v.missing()
 				continue
 			}
-			if it.colSpec > 0 && it.inform == "" {
+			if it.colSpec > 0 && it.inform == nil {
 				if it.char {
-					st.store(it.v, StrV(raw))
+					st.store(it.v, StrV(strings.TrimLeft(raw, " ")))
 				} else {
 					fld := raw
 					if x, ok2 := dsCharToNum(fld); ok2 {
@@ -523,11 +544,7 @@ func (n *dsInputNode) exec(st *dsStep) dsCtl {
 				}
 				continue
 			}
-			var fm *FormatSpec
-			if it.inform != "" {
-				fm = ParseFormat(it.inform)
-			}
-			v, ok2 := ApplyInformat(raw, fm, it.v.Char)
+			v, ok2 := ApplyInformat(raw, it.inform, it.v.Char)
 			if !ok2 {
 				invalid()
 			}
@@ -544,10 +561,24 @@ func (n *dsInputNode) exec(st *dsStep) dsCtl {
 			st.store(it.v, v)
 		}
 	}
-	if f.atEOF && f.endSlot >= 0 {
-		st.pdv[f.endSlot] = NumV(1)
+	if f.endSlot >= 0 {
+		last := 0.0
+		if f.cur+1 >= len(f.lines) {
+			last = 1
+		}
+		st.pdv[f.endSlot] = NumV(last)
 	}
-	st.readIter = true
+	if f.colSlot >= 0 {
+		st.pdv[f.colSlot] = NumV(float64(f.col + 1))
+	}
+	if st.infileVar != nil {
+		st.pdv[st.infileVar.slot] = StrV(f.lines[f.cur])
+	}
+	// An INPUT that leaves the pointer where it was does not count as a read,
+	// so a step that can never reach end of file stops as looping.
+	if f.cur != cur || f.col != col {
+		st.readIter = true
+	}
 	// record consumption bookkeeping
 	held := false
 	for i := len(n.items) - 1; i >= 0; i-- {

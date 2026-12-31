@@ -41,14 +41,7 @@ func bpDelimiter(o *Opts, dbms string) (rune, error) {
 		}
 		return ',', nil
 	}
-	t := op.Val[0]
-	txt := t.Text
-	// '09'x lexes as string "09" followed by a separate X flag
-	if t.Kind == TString && len(txt) == 2 && o.Has("X") {
-		if v, err := strconv.ParseUint(txt, 16, 8); err == nil {
-			return rune(v), nil
-		}
-	}
+	txt := op.Val[0].Text
 	if txt == `\t` {
 		return '\t', nil
 	}

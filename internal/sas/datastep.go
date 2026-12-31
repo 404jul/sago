@@ -106,6 +106,7 @@ type dsStep struct {
 	dataLine   int
 	byPending  *dsSetStmt
 	nVar, eVar *dsVar
+	infileVar  *dsVar // _INFILE_, or nil when the step does not use it
 	keepToks   [][]Token
 	dropToks   [][]Token
 	renames    [][2]string
@@ -192,6 +193,24 @@ func (st *dsStep) autoVar(name string) *dsVar {
 	v := st.variable(name)
 	v.auto, v.typed, v.lenSet, v.retain, v.assigned = true, true, true, true, true
 	return v
+}
+
+// declareInfileVar creates _INFILE_ (the current input record) if the step
+// refers to it.
+func (st *dsStep) declareInfileVar() error {
+	for _, b := range st.ds.Body {
+		for i, t := range b.Toks {
+			if !t.Is("_INFILE_") {
+				continue
+			}
+			if i+1 < len(b.Toks) && b.Toks[i+1].IsOp("=") && (i == 0 || b.Toks[i-1].Is("THEN", "ELSE")) {
+				return dsErrf(b.Line, "Assigning a value to _INFILE_ is not supported by sago.")
+			}
+			st.infileVar = st.autoVar("_INFILE_")
+			st.infileVar.Char = true
+		}
+	}
+	return nil
 }
 
 // define fixes the variable type (and length for new character variables).
@@ -354,6 +373,9 @@ func (st *dsStep) runtimeError(msg string) {
 func (st *dsStep) compile() error {
 	st.nVar = st.autoVar("_N_")
 	st.eVar = st.autoVar("_ERROR_")
+	if err := st.declareInfileVar(); err != nil {
+		return err
+	}
 	if err := st.parseHeader(); err != nil {
 		return err
 	}
@@ -758,7 +780,7 @@ func (st *dsStep) dumpPDV() {
 func (st *dsStep) allValues(withAuto bool) string {
 	var b strings.Builder
 	for _, v := range st.vars {
-		if v == st.nVar || v == st.eVar || (v.auto && !withAuto) {
+		if v == st.nVar || v == st.eVar || v == st.infileVar || (v.auto && !withAuto) {
 			continue
 		}
 		if b.Len() > 0 {
