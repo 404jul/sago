@@ -277,10 +277,10 @@ func dsTypeOfList(st *dsStep, toks []Token, line int) {
 // dsFuncType declares return types of known functions.
 func dsFuncType(st *dsStep, name string, nargs int, line int) {
 	switch name {
-	case "CAT", "CATS", "CATT", "CATX", "UPCASE", "LOWCASE", "PROPCASE", "TRIM", "TRIMN",
+	case "CAT", "CATS", "CATT", "CATX", "UPCASE", "LOWCASE", "KLOWCASE", "PROPCASE", "TRIM", "TRIMN",
 		"STRIP", "LEFT", "RIGHT", "SUBSTR", "SUBSTRN", "SCAN", "COMPRESS", "TRANWRD",
 		"TRANSTRN", "TRANSLATE", "REVERSE", "REPEAT", "PUT", "PUTN", "PUTC", "IFC",
-		"BYTE", "COALESCEC":
+		"BYTE", "COALESCEC", "DCREATE":
 		// string-returning; args stay as written
 	case "SYMGET":
 	default:
@@ -1125,12 +1125,12 @@ func (st *dsStep) callCType(n *Call) (bool, int) {
 		}
 	}
 	switch n.Name {
-	case "TRIM", "TRIMN", "LEFT", "RIGHT", "UPCASE", "LOWCASE", "PROPCASE",
+	case "TRIM", "TRIMN", "LEFT", "RIGHT", "UPCASE", "LOWCASE", "KLOWCASE", "PROPCASE",
 		"STRIP", "REVERSE", "COMPRESS", "TRANSLATE", "TRANSTRN", "SOUNDEX",
 		"SUBSTR", "QUOTE", "COALESCEC", "SCAN":
 		return true, first
 	case "CAT", "CATS", "CATT", "CATX", "CATQ", "TRANWRD", "REPEAT",
-		"SUBSTRN", "SYMGET", "RESOLVE", "IFC", "CHOOSEC", "PATHNAME":
+		"SUBSTRN", "SYMGET", "RESOLVE", "IFC", "CHOOSEC", "PATHNAME", "DCREATE":
 		return true, 200
 	case "BYTE":
 		return true, 1

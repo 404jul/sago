@@ -1,6 +1,7 @@
 package sas
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strings"
@@ -472,6 +473,13 @@ func Tokenize(text string, line int) ([]Token, error) {
 				i = j
 			case "n":
 				tok = Token{Kind: TIdent, Text: tok.Text, Line: ln}
+				i = j
+			case "x":
+				h, err := hex.DecodeString(tok.Text)
+				if err != nil {
+					return toks, fmt.Errorf("invalid hexadecimal constant '%s'x", tok.Text)
+				}
+				tok.Text = string(h)
 				i = j
 			}
 			toks = append(toks, tok)

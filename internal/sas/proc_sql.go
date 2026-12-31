@@ -9,7 +9,7 @@ import (
 func init() { RegisterProc("SQL", sqlRunProc) }
 
 func sqlRunProc(s *Session, p *ProcStep) error {
-	r := &sqlRunner{s: s, inobs: -1, warned: map[string]bool{}}
+	r := &sqlRunner{s: s, ctx: &EvalCtx{Sess: s, Line: p.Line}, inobs: -1, warned: map[string]bool{}}
 	if op, ok := p.Opts.Get("OUTOBS"); ok && op.Eq {
 		r.inobs = int(op.Val[0].Num)
 	}

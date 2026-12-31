@@ -3,6 +3,8 @@ package sas
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 )
@@ -279,9 +281,35 @@ func init() {
 		return StrV(argStr(args, 2))
 	}
 
+	// external files
+	F["FILEEXIST"] = func(c *EvalCtx, call *Call, args []Value) Value {
+		name := strings.TrimSpace(argStr(args, 0))
+		if name == "" {
+			return NumV(0)
+		}
+		if _, _, ok := c.Sess.findPath(name); !ok {
+			return NumV(0)
+		}
+		return NumV(1)
+	}
+	// DCREATE(name <, parent>) returns the new directory's path, or blank if
+	// it could not be created (it exists, or the parent does not).
+	F["DCREATE"] = func(c *EvalCtx, call *Call, args []Value) Value {
+		name := strings.TrimSpace(argStr(args, 0))
+		if name == "" {
+			return StrV("")
+		}
+		path := filepath.Join(c.Sess.absPath(strings.TrimSpace(argStr(args, 1))), name)
+		if err := os.Mkdir(path, 0o777); err != nil {
+			return StrV("")
+		}
+		return StrV(path)
+	}
+
 	// character functions
 	F["UPCASE"] = func(c *EvalCtx, call *Call, args []Value) Value { return StrV(strings.ToUpper(argStr(args, 0))) }
 	F["LOWCASE"] = func(c *EvalCtx, call *Call, args []Value) Value { return StrV(strings.ToLower(argStr(args, 0))) }
+	F["KLOWCASE"] = F["LOWCASE"]
 	F["PROPCASE"] = func(c *EvalCtx, call *Call, args []Value) Value {
 		s := []rune(strings.ToLower(argStr(args, 0)))
 		up := true

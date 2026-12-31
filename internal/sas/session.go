@@ -266,24 +266,41 @@ func (s *Session) ResolvePath(p string) (string, error) {
 	if ref, ok := s.Filerefs[strings.ToUpper(p)]; ok {
 		p = ref
 	}
+	path, moved, ok := s.findPath(p)
+	if !ok {
+		return "", fmt.Errorf("Physical file does not exist, %s.", p)
+	}
+	if moved {
+		s.Log.Note(0, fmt.Sprintf("Physical file %s not found; using %s instead.", p, path))
+	}
+	return path, nil
+}
+
+// findPath locates an existing physical file by the ResolvePath rules; moved
+// reports that it was found by base name next to the program.
+func (s *Session) findPath(p string) (path string, moved, ok bool) {
+	path = s.absPath(p)
+	if _, err := os.Stat(path); err == nil {
+		return path, false, true
+	}
+	path = filepath.Join(s.Dir, filepath.Base(p))
+	if _, err := os.Stat(path); err == nil {
+		return path, true, true
+	}
+	return "", false, false
+}
+
+// absPath expands ~/ and places relative paths in the program directory.
+func (s *Session) absPath(p string) string {
 	if strings.HasPrefix(p, "~/") {
 		if h, err := os.UserHomeDir(); err == nil {
 			p = filepath.Join(h, p[2:])
 		}
 	}
-	cand := p
-	if !filepath.IsAbs(cand) {
-		cand = filepath.Join(s.Dir, p)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(s.Dir, p)
 	}
-	if _, err := os.Stat(cand); err == nil {
-		return cand, nil
-	}
-	base := filepath.Join(s.Dir, filepath.Base(p))
-	if _, err := os.Stat(base); err == nil {
-		s.Log.Note(0, fmt.Sprintf("Physical file %s not found; using %s instead.", p, base))
-		return base, nil
-	}
-	return "", fmt.Errorf("Physical file does not exist, %s.", p)
+	return p
 }
 
 // ---------------------------------------------------------------- steps
@@ -703,6 +720,11 @@ func (s *Session) globalStmt(st *Stmt) bool {
 		}
 		return true
 	case kw == "FILENAME":
+		if len(args) >= 3 && args[1].Is("ZIP") {
+			delete(s.Filerefs, args[0].Upper())
+			s.Log.Error(st.Line, "The FILENAME ZIP access method is not supported by sago; extract the archive and reference the file directly.")
+			return true
+		}
 		if len(args) >= 2 {
 			s.Filerefs[args[0].Upper()] = args[len(args)-1].Text
 			for _, a := range args[1:] {

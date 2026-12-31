@@ -693,7 +693,7 @@ var sqlCharFuncs = map[string]string{
 	"PUT": "fmt", "PUTN": "fmt", "PUTC": "fmt", "INPUTC": "fmt",
 	"SCAN": "", "TRANWRD": "", "TRANSTRN": "", "CAT": "", "CATS": "", "CATT": "", "CATX": "", "CATQ": "",
 	"REPEAT": "", "COALESCEC": "", "IFC": "", "CHOOSEC": "", "QUOTE": "", "BYTE": "", "CHAR": "",
-	"FIRST": "", "VVALUE": "", "VNAME": "", "SYMGET": "", "UUIDGEN": "", "DATETIME_TEXT": "",
+	"FIRST": "", "VVALUE": "", "VNAME": "", "SYMGET": "", "UUIDGEN": "", "DATETIME_TEXT": "", "DCREATE": "",
 }
 
 func (b *sqlBinder) bindCall(x *sqlCallN, mode int) (sqlTyped, error) {
