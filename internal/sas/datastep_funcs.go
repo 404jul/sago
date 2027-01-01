@@ -334,7 +334,7 @@ func dsHook(st *dsStep) func(c *EvalCtx, call *Call, args []Expr) (Value, bool) 
 		case call.Name == "SYMGET":
 			if len(args) > 0 {
 				key := strings.ToUpper(strings.TrimSpace(args[0].Eval(c).AsStr()))
-				if v, ok := st.s.Macros[key]; ok {
+				if v, ok := st.s.macroLookup(key); ok {
 					return StrV(v), true
 				}
 			}

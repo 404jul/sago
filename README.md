@@ -57,7 +57,13 @@ program directory.
 | **Base procs** | `PRINT` (BY/ID/SUM/NOOBS/OBS=) · `SORT` (`OUT=`, `NODUPKEY`) · `MEANS`/`SUMMARY` (full statistic list, CLASS/BY/WEIGHT/FREQ, `OUTPUT OUT=` incl. AUTONAME, `_TYPE_/_FREQ_`) · `CONTENTS` · `IMPORT`/`EXPORT` · `SURVEYSELECT` (SRS/URS/SYS, `REPS=`) · `DATASETS` |
 | **Graphics** | `SGPLOT` (SCATTER/SERIES/REG/HISTOGRAM/DENSITY/VBOX/HBOX/VBAR/HBAR/REFLINE/LINEPARM, `GROUP=`, axis statements) · `SGPANEL` (`PANELBY` grid) · `SGSCATTER` (`PLOT`/`COMPARE`/`MATRIX`) · `PLOT`/`GPLOT` (SVG scatters) |
 | **SQL** | `SELECT` (joins, GROUP BY/HAVING/ORDER BY, DISTINCT, subqueries, UNION, CASE, aggregates incl. `MEAN(expr)`, remerging) · `CREATE TABLE AS/LIKE` · `DROP TABLE` · `FORMAT=`/`LABEL=` · `CALCULATED` |
-| **Global** | `%LET`/`&macro` · `TITLE`/`FOOTNOTE` · `OPTIONS` · `LIBNAME` · `FILENAME` · `ODS SELECT/EXCLUDE/OUTPUT/GRAPHICS` (tables become data sets) |
+| **Global** | `TITLE`/`FOOTNOTE` · `OPTIONS` · `LIBNAME` · `FILENAME` · `ODS SELECT/EXCLUDE/OUTPUT/GRAPHICS` (tables become data sets) |
+| **Macros** | `%MACRO`/`%MEND` (nested calls, positional and keyword parameters, defaults) · `%LOCAL`/`%GLOBAL` · `%LET`/`&name` · `%PUT` · `%EVAL`/`%SYSEVALF`/`%SYSFUNC` · `%STR`/`%NRSTR`/`%QUOTE` |
+
+`%IF`/`%THEN`/`%ELSE`, `%DO`/`%END`, iterative `%DO`, `%DO %WHILE` and
+`%DO %UNTIL` work both inside macros and in open code. Steps run in source
+order, so later macro references see values set by `CALL SYMPUT` and
+`CALL SYMPUTX` when the step finishes.
 
 `RANUNI` is bit-exact with SAS (multiplicative generator 397204094 mod
 2³¹−1); `RANNOR/RANBIN/RANPOI/...` follow the SAS constructions; `RAND`

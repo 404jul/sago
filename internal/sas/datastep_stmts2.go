@@ -685,6 +685,65 @@ func (p *dsParser) parseError(s *Stmt) (dsNode, error) {
 
 // ---------------------------------------------------------------- CALL
 
+// dsSymputNode is CALL SYMPUT / SYMPUTX: every argument is a whole
+// expression, evaluated per execution, and the macro variable is assigned in
+// the session's macro scope. SYMPUT keeps the value as is; SYMPUTX trims it.
+type dsSymputNode struct {
+	x         bool
+	name, val *dsExpr
+	scope     *dsExpr // optional SYMPUTX scope: G, L or F
+}
+
+func (p *dsParser) parseSymput(name string, parts [][]Token, line int) (dsNode, error) {
+	max := 2
+	if name == "SYMPUTX" {
+		max = 3
+	}
+	if len(parts) < 2 || len(parts) > max {
+		return nil, dsErrf(line, "Wrong number of arguments to CALL %s.", name)
+	}
+	n := &dsSymputNode{x: name == "SYMPUTX"}
+	dst := []**dsExpr{&n.name, &n.val, &n.scope}
+	for i, part := range parts {
+		if len(part) == 0 {
+			return nil, dsErrf(line, "Syntax error in CALL %s statement.", name)
+		}
+		e, err := p.expr(part, line)
+		if err != nil {
+			return nil, err
+		}
+		*dst[i] = e
+	}
+	return n, nil
+}
+
+func (n *dsSymputNode) exec(st *dsStep) dsCtl {
+	key := strings.ToUpper(strings.TrimSpace(n.name.e.Eval(st.ctx).AsStr()))
+	if key == "" {
+		return dsNext
+	}
+	val := n.val.e.Eval(st.ctx).AsStr()
+	if !n.x {
+		st.s.macroSet(key, val)
+		return dsNext
+	}
+	val = strings.TrimSpace(val)
+	if n.scope != nil {
+		switch strings.ToUpper(strings.TrimSpace(n.scope.e.Eval(st.ctx).AsStr())) {
+		case "G":
+			st.s.Macros[key] = val
+			return dsNext
+		case "L":
+			if k := len(st.s.macroLocals); k > 0 {
+				st.s.macroLocals[k-1][key] = val
+				return dsNext
+			}
+		}
+	}
+	st.s.macroSet(key, val)
+	return dsNext
+}
+
 type dsCallNode struct {
 	name string
 	args []Token // raw tokens; last arg may be an lvalue for output routines
@@ -776,15 +835,6 @@ func (n *dsCallNode) exec(st *dsStep) dsCtl {
 		if lvalue >= 0 {
 			st.pdv[lvalue] = NumV(r)
 		}
-	case name == "SYMPUT" || name == "SYMPUTX":
-		if len(vals) >= 2 {
-			key := strings.ToUpper(strings.TrimSpace(vals[0].AsStr()))
-			val := strings.TrimSpace(vals[1].AsStr())
-			if name == "SYMPUT" {
-				val = vals[1].AsStr()
-			}
-			st.s.Macros[key] = val
-		}
 	case name == "RANPERK" || name == "RANPERM":
 		// not needed for the target programs
 	}
@@ -823,6 +873,9 @@ func (p *dsParser) parseCall(s *Stmt) (dsNode, error) {
 	}
 	if len(cur) > 0 {
 		parts = append(parts, cur)
+	}
+	if up := strings.ToUpper(name); up == "SYMPUT" || up == "SYMPUTX" {
+		return p.parseSymput(up, parts, s.Line)
 	}
 	flat := []Token{}
 	for i, part := range parts {

@@ -110,161 +110,22 @@ func TokText(toks []Token) string {
 	return b.String()
 }
 
+// legacySession wraps a macro table and log in a throwaway Session so the
+// package-level helpers share the session macro engine.
+func legacySession(macros map[string]string, log *Log) *Session {
+	if log == nil {
+		log = &Log{}
+	}
+	return &Session{Macros: macros, Log: log}
+}
+
 // SplitProgram splits source into statements, handling comments, quoted
-// strings, %LET / &macro references, and DATALINES/CARDS blocks.
+// strings, macro code (%LET, %MACRO, %IF, %DO, ...), & references and
+// DATALINES/CARDS blocks. The whole program is split before any statement
+// runs; Session.RunProgram interleaves splitting with execution instead.
 func SplitProgram(src string, macros map[string]string, log *Log) []*Stmt {
-	src = strings.ReplaceAll(src, "\r\n", "\n")
-	src = strings.TrimPrefix(src, "\ufeff")
-	lines := strings.Split(src, "\n")
 	var stmts []*Stmt
-	var cur strings.Builder
-	curLine := 0
-	inBlockComment := false
-	var quote byte
-	stmtStart := true // only whitespace seen in current statement
-	inStarComment := false
-	inMacroDef := 0
-
-	flush := func(lineIdx int) (*Stmt, bool) {
-		text := strings.TrimSpace(cur.String())
-		cur.Reset()
-		stmtStart = true
-		if text == "" {
-			return nil, false
-		}
-		text = ResolveMacros(text, macros, log)
-		low := strings.ToLower(text)
-		if strings.HasPrefix(low, "%macro") {
-			inMacroDef++
-			log.Error(curLine, "Macro definitions (%MACRO/%MEND) are not supported by sago.")
-			return nil, false
-		}
-		if inMacroDef > 0 {
-			if strings.HasPrefix(low, "%mend") {
-				inMacroDef--
-			}
-			return nil, false
-		}
-		if strings.HasPrefix(low, "%let") {
-			body := strings.TrimSpace(text[4:])
-			name, val, ok := strings.Cut(body, "=")
-			if ok {
-				macros[strings.ToUpper(strings.TrimSpace(name))] = strings.TrimSpace(val)
-			}
-			return nil, false
-		}
-		if strings.HasPrefix(low, "%put") {
-			log.Put(strings.TrimSpace(text[4:]))
-			return nil, false
-		}
-		st := &Stmt{Line: curLine, Text: text}
-		toks, err := Tokenize(text, curLine)
-		if err != nil {
-			log.Error(curLine, err.Error())
-		}
-		// statement label  "name: stmt"
-		if len(toks) > 2 && toks[0].Kind == TIdent && toks[1].IsOp(":") && toks[2].Kind == TIdent {
-			st.Label = toks[0].Text
-			toks = toks[2:]
-		}
-		st.Toks = toks
-		return st, true
-	}
-
-	for li := 0; li < len(lines); li++ {
-		line := lines[li]
-		lineNo := li + 1
-		for i := 0; i < len(line); i++ {
-			c := line[i]
-			if inBlockComment {
-				if c == '*' && i+1 < len(line) && line[i+1] == '/' {
-					inBlockComment = false
-					i++
-				}
-				continue
-			}
-			if inStarComment {
-				if c == ';' {
-					inStarComment = false
-					stmtStart = true
-				}
-				continue
-			}
-			if quote != 0 {
-				cur.WriteByte(c)
-				if c == quote {
-					if i+1 < len(line) && line[i+1] == quote {
-						cur.WriteByte(quote)
-						i++
-					} else {
-						quote = 0
-					}
-				}
-				continue
-			}
-			if c == '/' && i+1 < len(line) && line[i+1] == '*' {
-				inBlockComment = true
-				i++
-				continue
-			}
-			if stmtStart {
-				if c == ' ' || c == '\t' {
-					continue
-				}
-				if c == '*' {
-					inStarComment = true
-					continue
-				}
-				stmtStart = false
-				curLine = lineNo
-			}
-			if c == '\'' || c == '"' {
-				quote = c
-				cur.WriteByte(c)
-				continue
-			}
-			if c == ';' {
-				st, ok := flush(li)
-				if !ok {
-					continue
-				}
-				stmts = append(stmts, st)
-				kw := st.Keyword()
-				if kw == "DATALINES" || kw == "CARDS" || kw == "LINES" || kw == "DATALINES4" || kw == "CARDS4" || kw == "LINES4" {
-					four := strings.HasSuffix(kw, "4")
-					// data starts on next line
-					j := li + 1
-					for ; j < len(lines); j++ {
-						l := lines[j]
-						if four {
-							if strings.HasPrefix(strings.TrimSpace(l), ";;;;") {
-								break
-							}
-						} else if strings.Contains(l, ";") {
-							break
-						}
-						st.Datalines = append(st.Datalines, l)
-					}
-					li = j // the terminator line is consumed
-					i = len(line)
-					stmtStart = true
-					break
-				}
-				continue
-			}
-			cur.WriteByte(c)
-		}
-		if quote == 0 && !inStarComment && !inBlockComment {
-			cur.WriteByte('\n')
-		} else if quote != 0 {
-			cur.WriteByte('\n')
-		} else if !stmtStart {
-			cur.WriteByte('\n')
-		}
-	}
-	if st, ok := flush(len(lines)); ok {
-		stmts = append(stmts, st)
-	}
+	legacySession(macros, log).scanProgram(src, func(st *Stmt) { stmts = append(stmts, st) })
 	return stmts
 }
 
@@ -273,62 +134,8 @@ func ResolveMacros(text string, macros map[string]string, log *Log) string {
 	if !strings.Contains(text, "&") {
 		return text
 	}
-	for pass := 0; pass < 10 && strings.Contains(text, "&"); pass++ {
-		var b strings.Builder
-		var quote byte
-		changed := false
-		for i := 0; i < len(text); i++ {
-			c := text[i]
-			if quote != 0 {
-				b.WriteByte(c)
-				if c == quote {
-					quote = 0
-				}
-				continue
-			}
-			if c == '\'' {
-				quote = c
-				b.WriteByte(c)
-				continue
-			}
-			if c == '&' && i+1 < len(text) && (isIdentStart(text[i+1]) || text[i+1] == '&') {
-				j := i + 1
-				for j < len(text) && text[j] == '&' {
-					j++
-				}
-				k := j
-				for k < len(text) && isIdentChar(text[k]) {
-					k++
-				}
-				name := strings.ToUpper(text[j:k])
-				val, ok := macros[name]
-				if !ok {
-					val, ok = autoMacro(name)
-				}
-				if !ok {
-					if log != nil {
-						log.Warn(0, fmt.Sprintf("Apparent symbolic reference %s not resolved.", name))
-					}
-					b.WriteString(text[i:k])
-					i = k - 1
-					continue
-				}
-				if k < len(text) && text[k] == '.' {
-					k++
-				}
-				b.WriteString(val)
-				i = k - 1
-				changed = true
-				continue
-			}
-			b.WriteByte(c)
-		}
-		text = b.String()
-		if !changed {
-			break
-		}
-	}
-	return text
+	x := legacySession(macros, log).newExpander(true)
+	return unmaskMacro(x.expand(text, false))
 }
 
 func autoMacro(name string) (string, bool) {

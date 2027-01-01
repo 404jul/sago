@@ -285,7 +285,7 @@ func (p *sqlParser) parseCore() (*sqlCore, error) {
 		}
 	}
 	if p.c.Peek().Is("INTO") {
-		return nil, fmt.Errorf("The INTO clause is not supported by sago (macro variables are resolved before execution).")
+		return nil, fmt.Errorf("The INTO clause is not supported by sago.")
 	}
 	if p.c.AcceptKw("FROM") {
 		if err := p.parseFrom(core); err != nil {
