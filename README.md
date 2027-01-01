@@ -25,6 +25,15 @@ go build -o sago ./cmd/sago
 ./sago -q program.sas              # do not echo the log to stderr
 ```
 
+**Network access is off by default.** Only run `./sago -allow-http program.sas`
+for programs you trust: `PROC HTTP` can contact internal services and send local
+files. Requests time out after 30 seconds.
+
+`PROC HTTP` takes `URL=`, `METHOD=` (default `GET`), `IN=` (text or a fileref),
+`CT=`, `OUT=` and `HEADEROUT=`. Use `HEADERS "Name"="value";` for request
+headers. The next step can read `&SYS_PROCHTTP_STATUS_CODE` and
+`&SYS_PROCHTTP_STATUS_PHRASE`, including for non-2xx responses.
+
 A taste — drop this in `hello.sas` and run `./sago hello.sas`:
 
 ```sas
@@ -57,11 +66,25 @@ program directory.
 | **Base procs** | `PRINT` (BY/ID/SUM/NOOBS/OBS=) · `SORT` (`OUT=`, `NODUPKEY`) · `MEANS`/`SUMMARY` (full statistic list, CLASS/BY/WEIGHT/FREQ, `OUTPUT OUT=` incl. AUTONAME, `_TYPE_/_FREQ_`) · `CONTENTS` · `IMPORT`/`EXPORT` · `SURVEYSELECT` (SRS/URS/SYS, `REPS=`) · `DATASETS` |
 | **Graphics** | `SGPLOT` (SCATTER/SERIES/REG/HISTOGRAM/DENSITY/VBOX/HBOX/VBAR/HBAR/REFLINE/LINEPARM, `GROUP=`, axis statements) · `SGPANEL` (`PANELBY` grid) · `SGSCATTER` (`PLOT`/`COMPARE`/`MATRIX`) · `PLOT`/`GPLOT` (SVG scatters) |
 | **SQL** | `SELECT` (joins, GROUP BY/HAVING/ORDER BY, DISTINCT, subqueries, UNION, CASE, aggregates incl. `MEAN(expr)`, remerging) · `CREATE TABLE AS/LIKE` · `DROP TABLE` · `FORMAT=`/`LABEL=` · `CALCULATED` |
-| **Global** | `%LET`/`&macro` · `TITLE`/`FOOTNOTE` · `OPTIONS` · `LIBNAME` · `FILENAME` · `ODS SELECT/EXCLUDE/OUTPUT/GRAPHICS` (tables become data sets) |
+| **Global** | `TITLE`/`FOOTNOTE` · `OPTIONS` · `LIBNAME` · `FILENAME` · `ODS SELECT/EXCLUDE/OUTPUT/GRAPHICS` (tables become data sets) |
+| **Macros** | `%MACRO`/`%MEND` (nested calls, positional and keyword parameters, defaults) · `%LOCAL`/`%GLOBAL` · `%LET`/`&name` · `%PUT` · `%EVAL`/`%SYSEVALF`/`%SYSFUNC` · `%STR`/`%NRSTR`/`%QUOTE` |
+
+`%IF`/`%THEN`/`%ELSE`, `%DO`/`%END`, iterative `%DO`, `%DO %WHILE` and
+`%DO %UNTIL` work both inside macros and in open code. Steps run in source
+order, so later macro references see values set by `CALL SYMPUT` and
+`CALL SYMPUTX` when the step finishes.
 
 `RANUNI` is bit-exact with SAS (multiplicative generator 397204094 mod
 2³¹−1); `RANNOR/RANBIN/RANPOI/...` follow the SAS constructions; `RAND`
 uses MT19937 (deterministic, not bit-identical to SAS).
+
+`PROC IMPORT` and `PROC EXPORT` support `DBMS=CSV`, `TAB`, `DLM` and `XLSX`.
+An `.xlsx` extension selects `XLSX` when `DBMS=` is omitted. Use `SHEET=` to
+select a worksheet. Import reads the first sheet by default and accepts
+`RANGE="Sheet1$B2:D6"` and `GETNAMES=NO`. Excel dates become SAS day counts.
+Export writes numeric, text and date cells to one sheet (`Sheet1` by default);
+use `PUTNAMES=NO` to omit column names. **`REPLACE` overwrites the entire
+workbook**, including other sheets.
 
 ## Verified numbers
 

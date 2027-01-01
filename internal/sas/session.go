@@ -24,20 +24,27 @@ type Session struct {
 	Librefs     map[string]string
 	Filerefs    map[string]string
 	NoProcTitle bool
+	// macroDefs holds %MACRO definitions (upper-case names) for the session.
+	macroDefs map[string]*macroDef
+	// macroLocals is the stack of local macro symbol tables (innermost last).
+	macroLocals []map[string]string
 	// Ext holds component-private state (e.g. random number streams).
 	Ext map[string]any
+	// AllowHTTP permits PROC HTTP network requests (CLI -allow-http).
+	AllowHTTP bool
 }
 
 func NewSession(dir string) *Session {
 	s := &Session{
-		datasets: map[string]*Dataset{},
-		Log:      &Log{},
-		Macros:   map[string]string{},
-		Dir:      dir,
-		Options:  map[string]string{},
-		Librefs:  map[string]string{},
-		Filerefs: map[string]string{},
-		Ext:      map[string]any{},
+		datasets:  map[string]*Dataset{},
+		Log:       &Log{},
+		Macros:    map[string]string{},
+		macroDefs: map[string]*macroDef{},
+		Dir:       dir,
+		Options:   map[string]string{},
+		Librefs:   map[string]string{},
+		Filerefs:  map[string]string{},
+		Ext:       map[string]any{},
 	}
 	s.Out = newOutput(s)
 	return s
@@ -544,46 +551,135 @@ func (d *Dataset) Subset(rows [][]Value) *Dataset {
 
 var stepBoundary = map[string]bool{"DATA": true, "PROC": true}
 
-// RunProgram splits and executes a program.
+// macroLookup resolves an upper-case macro variable name: local tables
+// innermost first, then the session globals, then automatic variables.
+func (s *Session) macroLookup(name string) (string, bool) {
+	for i := len(s.macroLocals) - 1; i >= 0; i-- {
+		if v, ok := s.macroLocals[i][name]; ok {
+			return v, true
+		}
+	}
+	if v, ok := s.Macros[name]; ok {
+		return v, true
+	}
+	return autoMacro(name)
+}
+
+// macroSet assigns an upper-case macro variable: the nearest existing
+// binding is updated; otherwise it is created in the innermost local table
+// (when inside a macro) or the global table.
+func (s *Session) macroSet(name, value string) {
+	for i := len(s.macroLocals) - 1; i >= 0; i-- {
+		if _, ok := s.macroLocals[i][name]; ok {
+			s.macroLocals[i][name] = value
+			return
+		}
+	}
+	if _, ok := s.Macros[name]; !ok && len(s.macroLocals) > 0 {
+		s.macroLocals[len(s.macroLocals)-1][name] = value
+		return
+	}
+	s.Macros[name] = value
+}
+
+// stepRunner turns a stream of statements into executed steps. Each step
+// runs as soon as it is complete, so later (macro) text sees its effects.
+type stepRunner struct {
+	s        *Session
+	header   *Stmt // open DATA/PROC statement, nil between steps
+	name     string
+	quitOnly bool
+	body     []*Stmt
+	skipRun  bool // a RUN directly after DATALINES belongs to the finished step
+}
+
+// RunProgram scans and executes a program.
 func (s *Session) RunProgram(src string) {
-	stmts := SplitProgram(src, s.Macros, s.Log)
-	s.Run(stmts)
+	r := &stepRunner{s: s}
+	s.scanProgram(src, r.feed)
+	r.flush()
 }
 
 // Run executes statements.
 func (s *Session) Run(stmts []*Stmt) {
-	i := 0
-	for i < len(stmts) {
-		st := stmts[i]
-		kw := st.Keyword()
+	r := &stepRunner{s: s}
+	for _, st := range stmts {
+		r.feed(st)
+	}
+	r.flush()
+}
+
+// feed consumes one statement. Global statements (TITLE, OPTIONS, ODS ...)
+// execute immediately, also inside an open step.
+func (r *stepRunner) feed(st *Stmt) {
+	s := r.s
+	kw := st.Keyword()
+	skip := r.skipRun
+	r.skipRun = false
+	if skip && kw == "RUN" {
+		return
+	}
+	if r.header != nil {
 		switch {
-		case kw == "DATA":
-			body, next := s.collectStep(stmts, i+1, false)
-			s.echo(st, body)
-			s.runData(&DataStep{Header: st, Body: body, Line: st.Line})
-			i = next
-		case kw == "PROC":
-			name := ""
-			if len(st.Toks) > 1 {
-				name = st.Toks[1].Upper()
-			}
-			body, next := s.collectStep(stmts, i+1, procQuitTerminated[name])
-			s.echo(st, body)
-			s.runProc(st, name, body)
-			i = next
+		case stepBoundary[kw]:
+			r.flush()
+		case kw == "QUIT" || (kw == "RUN" && !r.quitOnly):
+			r.flush()
+			return
+		case kw == "RUN":
+			return
+		case isGlobalKw(kw) && kw != "X" && kw != "DM":
+			s.globalStmt(st)
+			return
 		default:
-			s.echo(st, nil)
-			if !s.globalStmt(st) {
-				if kw != "" {
-					s.Log.Error(st.Line, fmt.Sprintf("Statement %s is not valid or it is used out of proper order.", kw))
-				}
+			r.body = append(r.body, st)
+			if len(st.Datalines) > 0 || kw == "DATALINES" || kw == "CARDS" || kw == "LINES" || kw == "DATALINES4" || kw == "CARDS4" {
+				// DATALINES ends the step; an optional RUN may follow
+				r.flush()
+				r.skipRun = true
 			}
-			i++
+			return
+		}
+	}
+	switch kw {
+	case "DATA":
+		r.header, r.name, r.quitOnly = st, "", false
+	case "PROC":
+		r.header, r.name = st, ""
+		if len(st.Toks) > 1 {
+			r.name = st.Toks[1].Upper()
+		}
+		r.quitOnly = procQuitTerminated[r.name]
+	default:
+		s.echo(st, nil)
+		if !s.globalStmt(st) && kw != "" {
+			s.Log.Error(st.Line, fmt.Sprintf("Statement %s is not valid or it is used out of proper order.", kw))
 		}
 	}
 }
 
+// flush executes the open step, if any.
+func (r *stepRunner) flush() {
+	h, name, body := r.header, r.name, r.body
+	if h == nil {
+		return
+	}
+	r.header, r.name, r.body = nil, "", nil
+	r.s.echo(h, body)
+	if h.Keyword() == "DATA" {
+		r.s.runData(&DataStep{Header: h, Body: body, Line: h.Line})
+	} else {
+		r.s.runProc(h, name, body)
+	}
+}
+
 func (s *Session) echo(st *Stmt, body []*Stmt) {
+	if st.Keyword() == "PROC" && len(st.Toks) > 1 && st.Toks[1].Upper() == "HTTP" {
+		// The request source holds URLs, headers and bodies that may carry
+		// credentials, so only the step's position is echoed.
+		s.Log.Source(st.Line, "PROC HTTP; [request source not shown]")
+		return
+	}
 	s.Log.Source(st.Line, st.Text+";")
 	for _, b := range body {
 		s.Log.Source(b.Line, b.Text+";")
@@ -591,41 +687,6 @@ func (s *Session) echo(st *Stmt, body []*Stmt) {
 			s.Log.Source(b.Line+1, fmt.Sprintf("[%d data lines]", len(b.Datalines)))
 		}
 	}
-}
-
-// collectStep gathers body statements until RUN/QUIT or the next step.
-// Global statements (TITLE, OPTIONS, ODS ...) execute immediately.
-func (s *Session) collectStep(stmts []*Stmt, i int, quitOnly bool) ([]*Stmt, int) {
-	var body []*Stmt
-	for i < len(stmts) {
-		st := stmts[i]
-		kw := st.Keyword()
-		if stepBoundary[kw] {
-			return body, i
-		}
-		if kw == "QUIT" || (kw == "RUN" && !quitOnly) {
-			return body, i + 1
-		}
-		if kw == "RUN" {
-			i++
-			continue
-		}
-		if isGlobalKw(kw) && kw != "X" && kw != "DM" {
-			s.globalStmt(st)
-			i++
-			continue
-		}
-		body = append(body, st)
-		i++
-		if len(st.Datalines) > 0 || kw == "DATALINES" || kw == "CARDS" || kw == "LINES" || kw == "DATALINES4" || kw == "CARDS4" {
-			// DATALINES ends the step; an optional RUN may follow
-			if i < len(stmts) && stmts[i].Keyword() == "RUN" {
-				i++
-			}
-			return body, i
-		}
-	}
-	return body, i
 }
 
 func isGlobalKw(kw string) bool {
@@ -675,7 +736,7 @@ func (s *Session) runProc(header *Stmt, name string, body []*Stmt) {
 
 func procLabel(name string) string {
 	switch name {
-	case "PRINT", "SGPLOT", "SGPANEL", "SGSCATTER", "SQL", "SORT", "IMPORT", "EXPORT", "DATASETS":
+	case "PRINT", "SGPLOT", "SGPANEL", "SGSCATTER", "SQL", "SORT", "IMPORT", "EXPORT", "DATASETS", "HTTP":
 		return ""
 	}
 	return "The " + name + " Procedure"
