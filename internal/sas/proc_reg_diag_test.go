@@ -7,7 +7,7 @@ import (
 
 // TestRegDiagnostics pins the REG observation diagnostics (R INFLUENCE
 // and OUTPUT OUT=) against statsmodels OLSInfluence values on the
-// examples/diag_test.sas calibration data (n = 15, planted y-outlier at
+// sascheck/programs/diag_test.sas calibration data (n = 15, planted y-outlier at
 // x = 12 and high-leverage endpoint x = 15).
 func TestRegDiagnostics(t *testing.T) {
 	s := NewSession(".")

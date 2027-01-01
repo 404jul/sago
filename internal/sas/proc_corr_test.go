@@ -6,7 +6,7 @@ import (
 )
 
 // corrSuiteData is the deterministic pharmacology-style data set from
-// examples/corr_test.sas (24 obs; saturating dose-response with a
+// sascheck/programs/corr_test.sas (24 obs; saturating dose-response with a
 // drifting confounder).
 func corrSuiteData() (dose, effect, temp []float64) {
 	dose = []float64{0.5, 0.8, 1.0, 1.2, 1.5, 1.8, 2.0, 2.4, 2.8, 3.2, 3.8, 4.5,
