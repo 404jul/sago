@@ -63,6 +63,14 @@ program directory.
 2³¹−1); `RANNOR/RANBIN/RANPOI/...` follow the SAS constructions; `RAND`
 uses MT19937 (deterministic, not bit-identical to SAS).
 
+`PROC IMPORT` and `PROC EXPORT` support `DBMS=CSV`, `TAB`, `DLM` and `XLSX`.
+An `.xlsx` extension selects `XLSX` when `DBMS=` is omitted. Use `SHEET=` to
+select a worksheet. Import reads the first sheet by default and accepts
+`RANGE="Sheet1$B2:D6"` and `GETNAMES=NO`. Excel dates become SAS day counts.
+Export writes numeric, text and date cells to one sheet (`Sheet1` by default);
+use `PUTNAMES=NO` to omit column names. **`REPLACE` overwrites the entire
+workbook**, including other sheets.
+
 ## Verified numbers
 
 Output is checked against scipy/statsmodels (t-tests, chi-square, Fisher,
