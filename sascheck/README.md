@@ -8,6 +8,7 @@ Comparing runs offline.
 sascheck/
   capture.py   runs programs in SAS via saspy and writes golden/*.json
   probes/      small targeted programs (DATA step semantics, proc defaults)
+  programs/    statistical test programs, one per procedure or feature area
   golden/      SAS snapshots, committed (created by capture.py)
 internal/sas/sascheck_test.go   TestSASConformance: runs sago, diffs against golden/
 ```
@@ -26,7 +27,7 @@ Check that the ODA terms of use allow this kind of use before relying on them.
 
 ```
 # 1. capture SAS ground truth (any .sas files inside this repository)
-python3 sascheck/capture.py --cfgname oda sascheck/probes/*.sas examples/*.sas problems/*.sas
+python3 sascheck/capture.py --cfgname oda sascheck/probes/*.sas sascheck/programs/*.sas
 
 # 2. compare sago against it
 go test ./internal/sas -run TestSASConformance            # all goldens
@@ -38,10 +39,14 @@ go test ./internal/sas -run 'TestSASConformance/probes__ds_char' -v
 `python3 sascheck/capture.py --print-sas <program>` prints the exact code
 submitted to SAS without connecting (no saspy needed).
 
-Golden names come from the program path: `examples/reg_test.sas` →
-`golden/examples__reg_test.json`. Capture again whenever a program changes.
+Golden names come from the program path: `sascheck/programs/reg_test.sas` →
+`golden/sascheck__programs__reg_test.json`. Capture again whenever a program
+changes.
 
-### Agent loop
+`browsecap.py` is an alternative to `capture.py` that uses a SAS Studio browser
+session instead of saspy. Its usage is described at the top of the script.
+
+### Adding a probe
 
 1. Pick a semantic area. Write a small probe in `probes/` that leaves its
    results in WORK data sets (compared exactly) and/or PUT lines (compared
@@ -101,5 +106,4 @@ plain missing.
 
 ## Status
 
-Open conformance failures and harness caveats are listed in
-[BUGS.md](BUGS.md); session notes and recovery steps in [WORKLOG.md](WORKLOG.md).
+Open conformance failures and harness caveats are listed in [BUGS.md](BUGS.md).

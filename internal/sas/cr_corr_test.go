@@ -34,7 +34,7 @@ proc corr data=sashelp.class; var height weight; partial age; run;`)
 }
 
 // TestFisherZFuncs pins the DATA-step Fisher-z pipeline used for
-// correlation CIs (problems/p09_fisherz.sas): ATANH/TANH/PROBIT/
+// correlation CIs: ATANH/TANH/PROBIT/
 // PROBNORM on the CORR OUTP= value. Reference: scipy.stats.pearsonr
 // + arctanh/tanh transforms (n=24, r=-0.987663070349961).
 func TestFisherZFuncs(t *testing.T) {

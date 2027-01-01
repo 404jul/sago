@@ -36,7 +36,7 @@ func TestSqlGroupByAggregates(t *testing.T) {
 }
 
 func TestSqlBooleanAggAndWhere(t *testing.T) {
-	// Project1 form: MEAN(Prob < 0.05)
+	// aggregate over a boolean expression: MEAN(Prob < 0.05)
 	d := sqlProgDS(t, `proc sql noprint;
 	  create table t1 as
 	  select Statistic, MEAN(Prob < 0.05) AS ErrorRate

@@ -9,7 +9,7 @@ values — read the JSON next to the entry before fixing. Run one area with:
 Failure lines are `sascheck_test.go:108` (106 lines are informational
 "SAS-only hidden columns" notes, not failures).
 
-Last full census: 185 failing diffs across 8 examples; all unit tests and
+Last full census: 185 failing diffs across 8 programs; all unit tests and
 all 6 probe goldens green (commit 84bdd42 and later). Linear-model areas
 (PROC REG, PROC GLM, PROC ANOVA) are green against the existing goldens
 except the Tukey quantile below.
@@ -55,15 +55,15 @@ questions for the next capture:
 
 Fixed against the stale golden's tables (which are still SAS ground
 truth): all tables and the PRED data set match; only the known harness
-log artifact remains. Re-capture `examples/reg_test.sas` with the
-current browsecap and move `golden/stale/examples__reg_test.json` back
-into `golden/` to confirm.
+log artifact remains. Re-capture `sascheck/programs/reg_test.sas` with the
+current browsecap and move `golden/stale/sascheck__programs__reg_test.json`
+back into `golden/` to confirm.
 
 ## 2. PROC FREQ — cat_test (24)
 
 - `CrossTabFreqs` (14): cell layout differs from SAS's ODS shape (Table /
   rows-per-cell with Expected/Deviation/Percent columns) — spec in
-  `golden/examples__cat_test.json`.
+  `golden/sascheck__programs__cat_test.json`.
 - `OneWayFreqs` (4): the `F_<var>` column must hold the formatted level
   value per row; sago repeats the variable name.
 - `OneWayChiSq` (2) / `OneWayLRChiSq` (1) / `ChiSq` (1) / `FishersExact`
@@ -74,7 +74,7 @@ into `golden/` to confirm.
 
 - `SimpleStats` (8): with WITH/parallel lists sago emits extra columns
   (`Sum`, `PartialVar`) and wrong Variable ordering (row 1 `temp` vs
-  `dose`). Spec: `golden/examples__corr_test.json` SimpleStats #2.
+  `dose`). Spec: `golden/sascheck__programs__corr_test.json` SimpleStats #2.
 - `VarInformation` (2): drop sago-only `Label1`/`cValue1` columns.
 
 ## 4. PROC GENMOD — genmod_test (24)
@@ -82,7 +82,7 @@ into `golden/` to confirm.
 Missing tables (one per run, 3 runs): `ModelInfo`, `NObs`, `ModelFit`,
 `ConvergenceStatus` — follow the LOGISTIC pattern
 (`proc_logistic.go` procCol/emit); exact columns and rows are in
-`golden/examples__genmod_test.json`.
+`golden/sascheck__programs__genmod_test.json`.
 `ParameterEstimates` (9): drop the `WaldChiSq` column (SAS's PE table has
 Variable/DF/Estimate/StdErr/ProbChiSq layout; a Level1/Model columns check
 also needed), and #3 has extra rows (SAS 3 vs sago 2 — likely a missing
@@ -98,7 +98,7 @@ class level or intercept row).
   (Name1/Label1/cValue1/nValue1/Name2/...), values already computed.
 - `KS2Stats` (3): produced by SAS, missing in sago (two-sample EDF
   summary: NMAT/D statistics rows).
-- `Moments` (6, PROC UNIVARIATE in the same example): cValue width
+- `Moments` (6, PROC UNIVARIATE in the same program): cValue width
   formatting (see paired_test below).
 
 ## 6. PROC TTEST + PROC UNIVARIATE — paired_test (9)
@@ -116,8 +116,8 @@ Missing tables entirely (4 runs): `ModelInfo`, `NObs`, `CensoredSummary`,
 `ConvergenceStatus`, `FitStatistics` (runs 3-4), plus
 `ParameterEstimates` (11: sago emits an older shape) and `GlobalTests`
 (6: sago missing or stale shape). Specs in
-`golden/examples__phreg_test.json` — note run 2 in SAS errored
-(`ties=efron` was a fixed example bug; the golden still carries that
+`golden/sascheck__programs__phreg_test.json` — note run 2 in SAS errored
+(`ties=efron` was a fixed program bug; the golden still carries that
 step-stopped log, so the log comparison there is expected until the
 golden is re-captured).
 
@@ -136,15 +136,12 @@ golden is re-captured).
 
 ## 9. Stale / missing goldens (harness artifacts, not sago bugs)
 
-- `sascheck/golden/stale/{examples__question1,examples__rng_test,
-  examples__reg_test}.json`: captured before the PROC PRINT ODS OUTPUT
+- `sascheck/golden/stale/sascheck__programs__{rng_test,reg_test}.json`:
+  captured before the PROC PRINT ODS OUTPUT
   exclusion, so the log carries the harness artifact ERROR "PROC PRINT
   does not support the ODS OUTPUT statement." Re-capture with the current
   browsecap and move back into `sascheck/golden/`.
-- Never captured (first attempts crashed the ODA workspace before the
-  row-capped dump harness existed; the capped harness should handle
-  them): `examples/project1.sas`, `examples/tutorial.sas`. All
-  problems/*.sas are also uncaptured. New: `sascheck/probes/lm_inference.sas`
+- Never captured: `sascheck/probes/lm_inference.sas`
   (linear-model inference — REG CLB/STB/TOL/VIF/DW, TEST+RESTRICT,
   OUTPUT CL keywords, weighted REG, GLM ESTIMATE/CONTRAST/LSMEANS
   STDERR in a two-way model, PROC ANOVA, two-letter Tukey LINES,
@@ -153,15 +150,14 @@ golden is re-captured).
 ## 10. Harness / tooling notes (not blocking)
 
 - `browsecap.py` normalize_rule_lines rewrites invalid-data record line
-  numbers to program-relative ones; question1's SAS RULE line uses a
+  numbers to program-relative ones; some SAS RULE lines use a
   slightly different leading-space count ("RULE:     " with 5 spaces) —
   if a golden needs it, extend the rewriter.
 - The read-note whitelist (FREQ/LOGISTIC central + PRINT/MEANS/SORT own)
   may need new entries as more procs get goldens (watch for
   "observations read" diffs in new captures).
-- SAS sessions die under heavy runs or idleness; relaunch recipe in the
-  section above (welcome tab → Launch → hook XHR → trigger one run to
-  harvest SID+CSRF → update this file).
+- SAS sessions die under heavy runs or idleness; relaunch SAS Studio and
+  submit again.
 - sago limitations seen while testing but not yet probed/pinned:
   pointer-variable INPUT is rejected; SURVEYSELECT OUTHITS+SRS should
   error ("The OUTHITS option may not be specified with METHOD=SRS") and

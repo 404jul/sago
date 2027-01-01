@@ -7,7 +7,7 @@ import (
 
 // TestGLMTukeyKramer pins the Tukey-Kramer multiple-comparison machinery
 // against scipy.stats.studentized_range / statsmodels pairwise_tukeyhsd
-// for the unbalanced one-way design in examples/anova_test.sas
+// for the unbalanced one-way design in sascheck/programs/anova_test.sas
 // (machines A-D, n = 12/9/7/14).
 func TestGLMTukeyKramer(t *testing.T) {
 	// studentized range quantile: qcrit(0.95, k=4, df=38) = 3.799250
@@ -219,8 +219,8 @@ run;`)
 }
 
 // TestEsd pins the generalized ESD outlier scan (Rosner critical
-// values via TINV) implemented in pure DATA step
-// (problems/p14_esd.sas); references computed with scipy.stats.t.ppf.
+// values via TINV) implemented in pure DATA step; references computed
+// with scipy.stats.t.ppf.
 func TestEsd(t *testing.T) {
 	s := NewSession(".")
 	s.Out.SelectNone = true
