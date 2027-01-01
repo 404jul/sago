@@ -15,8 +15,9 @@ import (
 func main() {
 	out := flag.String("o", "", "output HTML file (default: <program>.html next to the program; '-' for stdout)")
 	quiet := flag.Bool("q", false, "do not echo the SAS log to stderr")
+	allowHTTP := flag.Bool("allow-http", false, "allow PROC HTTP to make network requests (off by default)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: sago [-o report.html] [-q] program.sas\n\nRuns a SAS program and writes the results (tables, graphs) and log to an HTML file.\n\n")
+		fmt.Fprintf(os.Stderr, "usage: sago [-o report.html] [-q] [-allow-http] program.sas\n\nRuns a SAS program and writes the results (tables, graphs) and log to an HTML file.\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -40,6 +41,7 @@ func main() {
 	}
 	absDir, _ := filepath.Abs(dir)
 	s := sas.NewSession(absDir)
+	s.AllowHTTP = *allowHTTP
 	if !*quiet {
 		s.Log.Echo = func(e sas.LogEntry) {
 			if e.Level != sas.LogSource {

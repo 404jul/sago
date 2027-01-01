@@ -25,6 +25,15 @@ go build -o sago ./cmd/sago
 ./sago -q program.sas              # do not echo the log to stderr
 ```
 
+**Network access is off by default.** Only run `./sago -allow-http program.sas`
+for programs you trust: `PROC HTTP` can contact internal services and send local
+files. Requests time out after 30 seconds.
+
+`PROC HTTP` takes `URL=`, `METHOD=` (default `GET`), `IN=` (text or a fileref),
+`CT=`, `OUT=` and `HEADEROUT=`. Use `HEADERS "Name"="value";` for request
+headers. The next step can read `&SYS_PROCHTTP_STATUS_CODE` and
+`&SYS_PROCHTTP_STATUS_PHRASE`, including for non-2xx responses.
+
 A taste — drop this in `hello.sas` and run `./sago hello.sas`:
 
 ```sas

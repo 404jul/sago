@@ -30,6 +30,8 @@ type Session struct {
 	macroLocals []map[string]string
 	// Ext holds component-private state (e.g. random number streams).
 	Ext map[string]any
+	// AllowHTTP permits PROC HTTP network requests (CLI -allow-http).
+	AllowHTTP bool
 }
 
 func NewSession(dir string) *Session {
@@ -672,6 +674,12 @@ func (r *stepRunner) flush() {
 }
 
 func (s *Session) echo(st *Stmt, body []*Stmt) {
+	if st.Keyword() == "PROC" && len(st.Toks) > 1 && st.Toks[1].Upper() == "HTTP" {
+		// The request source holds URLs, headers and bodies that may carry
+		// credentials, so only the step's position is echoed.
+		s.Log.Source(st.Line, "PROC HTTP; [request source not shown]")
+		return
+	}
 	s.Log.Source(st.Line, st.Text+";")
 	for _, b := range body {
 		s.Log.Source(b.Line, b.Text+";")
@@ -728,7 +736,7 @@ func (s *Session) runProc(header *Stmt, name string, body []*Stmt) {
 
 func procLabel(name string) string {
 	switch name {
-	case "PRINT", "SGPLOT", "SGPANEL", "SGSCATTER", "SQL", "SORT", "IMPORT", "EXPORT", "DATASETS":
+	case "PRINT", "SGPLOT", "SGPANEL", "SGSCATTER", "SQL", "SORT", "IMPORT", "EXPORT", "DATASETS", "HTTP":
 		return ""
 	}
 	return "The " + name + " Procedure"
